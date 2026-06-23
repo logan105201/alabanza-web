@@ -1,6 +1,31 @@
 import React, { useState } from 'react';
 import { Lock, X } from 'lucide-react';
 import { useAuth } from '../auth/useAuth';
+import { missingFirebaseConfig } from '../firebase';
+
+const getLoginErrorMessage = (error) => {
+  if (missingFirebaseConfig.length) {
+    return 'Falta configurar Firebase en el despliegue. Revisa las variables VITE_FIREBASE_* en Vercel.';
+  }
+
+  switch (error?.code) {
+    case 'auth/invalid-credential':
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+      return 'Correo o contrasena incorrectos, o el usuario fue creado en otro proyecto de Firebase.';
+    case 'auth/operation-not-allowed':
+      return 'El inicio con correo y contrasena no esta habilitado en Firebase Authentication.';
+    case 'auth/unauthorized-domain':
+      return 'Este dominio no esta autorizado en Firebase Authentication. Agrega el dominio de Vercel en Authorized domains.';
+    case 'auth/invalid-api-key':
+    case 'auth/api-key-not-valid':
+      return 'La API key de Firebase configurada en Vercel no es valida para este proyecto.';
+    case 'auth/network-request-failed':
+      return 'No se pudo conectar con Firebase. Revisa la conexion o bloqueos de red.';
+    default:
+      return `No se pudo iniciar sesion${error?.code ? ` (${error.code})` : ''}.`;
+  }
+};
 
 const LoginModal = ({ isOpen, onClose }) => {
   const { login } = useAuth();
@@ -23,7 +48,7 @@ const LoginModal = ({ isOpen, onClose }) => {
       onClose();
     } catch (loginError) {
       console.error('Login error:', loginError);
-      setError('No se pudo iniciar sesion. Revisa el correo y la contrasena.');
+      setError(getLoginErrorMessage(loginError));
     } finally {
       setIsSubmitting(false);
     }

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { getCachedMonthSchedule, getMonthSchedule, getSundaysInMonth, saveAttendance, saveSchedule } from '../utils/firebaseServices';
-import { supabase } from '../utils/supabaseClient';
+import { uploadToCloudinary } from '../utils/cloudinaryUpload';
 import { useAuth } from '../auth/useAuth';
 
 const SCHEDULE_ROLES = [
@@ -32,7 +32,7 @@ const getSafeSnackUrl = (url) => {
 };
 
 const ScheduleGrid = ({ location, monthName, monthId }) => {
-  const { isAdmin, supabaseStorageReady } = useAuth();
+  const { isAdmin, user } = useAuth();
   const [data, setData] = useState(() => getCachedMonthSchedule(location, monthId) || {});
   const [loading, setLoading] = useState(() => !getCachedMonthSchedule(location, monthId));
   const [editingCell, setEditingCell] = useState(null);
@@ -102,10 +102,6 @@ const ScheduleGrid = ({ location, monthName, monthId }) => {
 
   const handleAudioUpload = async (event, dateStr) => {
     if (!isAdmin) return;
-    if (!supabaseStorageReady) {
-      alert('Para subir archivos con reglas seguras de Supabase, este usuario tambien debe existir en Supabase Auth.');
-      return;
-    }
     const file = event.target.files[0];
     if (!file) return;
 
@@ -117,17 +113,17 @@ const ScheduleGrid = ({ location, monthName, monthId }) => {
 
     setIsUploading(true);
     try {
-      const cleanFileName = file.name.replace(/[^A-Z0-9.-]/gi, '_');
-      const fileName = `${location.replace(/\s+/g, '_')}/${monthId}/${dateStr}_${Date.now()}_${cleanFileName}`;
-      const { error } = await supabase.storage.from('alabanza').upload(fileName, file, {
-        cacheControl: '3600',
-        upsert: false
+      const idToken = await user.getIdToken();
+      const publicUrl = await uploadToCloudinary({
+        file,
+        idToken,
+        uploadInfo: {
+          kind: 'audio',
+          location,
+          monthId,
+          dateStr
+        }
       });
-
-      if (error) throw error;
-
-      const { data: publicData } = supabase.storage.from('alabanza').getPublicUrl(fileName);
-      const publicUrl = publicData?.publicUrl;
 
       if (publicUrl) {
         updateLocalCell(dateStr, 'audio', 'url', publicUrl);
@@ -143,10 +139,6 @@ const ScheduleGrid = ({ location, monthName, monthId }) => {
 
   const handleOutfitUpload = async (event) => {
     if (!isAdmin) return;
-    if (!supabaseStorageReady) {
-      alert('Para subir archivos con reglas seguras de Supabase, este usuario tambien debe existir en Supabase Auth.');
-      return;
-    }
     const file = event.target.files[0];
     if (!file) return;
 
@@ -158,16 +150,16 @@ const ScheduleGrid = ({ location, monthName, monthId }) => {
 
     setIsUploadingOutfit(true);
     try {
-      const fileName = `${location}/${monthId}/outfits_${Date.now()}.pdf`;
-      const { error } = await supabase.storage.from('alabanza').upload(fileName, file, {
-        contentType: 'application/pdf',
-        upsert: true
+      const idToken = await user.getIdToken();
+      const publicUrl = await uploadToCloudinary({
+        file,
+        idToken,
+        uploadInfo: {
+          kind: 'outfit',
+          location,
+          monthId
+        }
       });
-
-      if (error) throw error;
-
-      const { data: publicData } = supabase.storage.from('alabanza').getPublicUrl(fileName);
-      const publicUrl = publicData?.publicUrl;
 
       if (publicUrl) {
         updateLocalCell('metadata', 'outfits', 'url', publicUrl);
