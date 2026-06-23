@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getMonthSchedule, getSundaysInMonth, saveAttendance, saveSchedule } from '../utils/firebaseServices';
+import { getCachedMonthSchedule, getMonthSchedule, getSundaysInMonth, saveAttendance, saveSchedule } from '../utils/firebaseServices';
 import { supabase } from '../utils/supabaseClient';
 import { useAuth } from '../auth/useAuth';
 
@@ -33,8 +33,8 @@ const getSafeSnackUrl = (url) => {
 
 const ScheduleGrid = ({ location, monthName, monthId }) => {
   const { isAdmin, supabaseStorageReady } = useAuth();
-  const [data, setData] = useState({});
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState(() => getCachedMonthSchedule(location, monthId) || {});
+  const [loading, setLoading] = useState(() => !getCachedMonthSchedule(location, monthId));
   const [editingCell, setEditingCell] = useState(null);
   const [editValue, setEditValue] = useState('');
   const [isUploading, setIsUploading] = useState(false);
@@ -47,10 +47,18 @@ const ScheduleGrid = ({ location, monthName, monthId }) => {
 
   useEffect(() => {
     let isMounted = true;
+    const cachedData = getCachedMonthSchedule(location, monthId);
+
+    if (cachedData) {
+      setData(cachedData);
+      setLoading(false);
+    } else {
+      setData({});
+      setLoading(true);
+    }
 
     const fetchData = async () => {
-      setLoading(true);
-      const scheduleData = await getMonthSchedule(location, monthId);
+      const scheduleData = await getMonthSchedule(location, monthId, { forceRefresh: Boolean(cachedData) });
       if (isMounted) {
         setData(scheduleData || {});
         setLoading(false);
@@ -275,15 +283,17 @@ const ScheduleGrid = ({ location, monthName, monthId }) => {
     );
   };
 
-  if (loading) {
-    return <div className="p-8 text-center text-slate-500">Cargando programacion...</div>;
-  }
-
   const outfitsUrl = getCellValue('metadata', 'outfits', 'url');
   const snackFormUrl = getCellValue('metadata', 'snack', 'url');
 
   return (
     <div className="w-full space-y-4">
+      {loading && (
+        <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm font-medium text-sky-800">
+          Actualizando datos...
+        </div>
+      )}
+
       <div className="flex flex-col items-center justify-between rounded-lg border border-fuchsia-200 bg-fuchsia-50 p-4 shadow-sm sm:flex-row">
         <div className="mb-3 flex items-center font-bold text-fuchsia-800 sm:mb-0">
           <span className="mr-2 text-xl">PDF</span> OUTFITS DEL MES

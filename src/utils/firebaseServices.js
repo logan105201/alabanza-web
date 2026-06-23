@@ -2,10 +2,32 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 
 const scheduleCache = new Map();
+const scheduleRequests = new Map();
+const CACHE_PREFIX = 'schedule-cache-v1';
 const generationsDocRef = doc(db, 'settings', 'generations');
 
 const buildScheduleDocId = (location, month) => `${location}-${month}`;
 const buildAttendanceDocRef = (location, month) => doc(db, 'attendance', buildScheduleDocId(location, month));
+const buildCacheKey = (docId) => `${CACHE_PREFIX}:${docId}`;
+
+const readStoredSchedule = (docId) => {
+  try {
+    const stored = localStorage.getItem(buildCacheKey(docId));
+    if (!stored) return null;
+    return JSON.parse(stored);
+  } catch (error) {
+    console.warn('Error leyendo cache local:', error);
+    return null;
+  }
+};
+
+const writeStoredSchedule = (docId, data) => {
+  try {
+    localStorage.setItem(buildCacheKey(docId), JSON.stringify(data));
+  } catch (error) {
+    console.warn('Error guardando cache local:', error);
+  }
+};
 
 const setNestedValue = (target, path, value) => {
   const keys = path.split('.');
@@ -59,6 +81,7 @@ export const saveSchedule = async (location, month, dateStr, fieldPath, value) =
     nextCache[dateStr] = nextCache[dateStr] || {};
     setNestedValue(nextCache[dateStr], fieldPath, value);
     scheduleCache.set(docId, nextCache);
+    writeStoredSchedule(docId, nextCache);
 
     return true;
   } catch (error) {
@@ -82,6 +105,7 @@ export const saveAttendance = async (location, month, dateStr, roleId, value) =>
     nextCache[dateStr].attendance = nextCache[dateStr].attendance || {};
     nextCache[dateStr].attendance[roleId] = value;
     scheduleCache.set(docId, nextCache);
+    writeStoredSchedule(docId, nextCache);
 
     return true;
   } catch (error) {
@@ -91,45 +115,81 @@ export const saveAttendance = async (location, month, dateStr, roleId, value) =>
   }
 };
 
-export const getMonthSchedule = async (location, month) => {
-  try {
-    const docId = buildScheduleDocId(location, month);
-    const cached = scheduleCache.get(docId);
+const fetchMonthSchedule = async (location, month) => {
+  const docId = buildScheduleDocId(location, month);
+  const docRef = doc(db, 'schedules', docId);
+  const attendanceRef = buildAttendanceDocRef(location, month);
+  const [docSnap, attendanceSnap] = await Promise.all([
+    getDoc(docRef),
+    getDoc(attendanceRef)
+  ]);
 
-    if (cached) {
-      return cached;
-    }
+  const normalized = docSnap.exists() ? normalizeLegacyDotFields(docSnap.data()) : {};
+  const attendance = attendanceSnap.exists() ? attendanceSnap.data() : {};
 
-    const docRef = doc(db, 'schedules', docId);
-    const attendanceRef = buildAttendanceDocRef(location, month);
-    const [docSnap, attendanceSnap] = await Promise.all([
-      getDoc(docRef),
-      getDoc(attendanceRef)
-    ]);
+  Object.entries(attendance).forEach(([dateStr, attendanceByRole]) => {
+    normalized[dateStr] = normalized[dateStr] || {};
+    normalized[dateStr].attendance = {
+      ...(normalized[dateStr].attendance || {}),
+      ...attendanceByRole
+    };
+  });
 
-    const normalized = docSnap.exists() ? normalizeLegacyDotFields(docSnap.data()) : {};
-    const attendance = attendanceSnap.exists() ? attendanceSnap.data() : {};
+  scheduleCache.set(docId, normalized);
+  writeStoredSchedule(docId, normalized);
+  return normalized;
+};
 
-    Object.entries(attendance).forEach(([dateStr, attendanceByRole]) => {
-      normalized[dateStr] = normalized[dateStr] || {};
-      normalized[dateStr].attendance = {
-        ...(normalized[dateStr].attendance || {}),
-        ...attendanceByRole
-      };
-    });
+export const getCachedMonthSchedule = (location, month) => {
+  const docId = buildScheduleDocId(location, month);
+  const cached = scheduleCache.get(docId);
+  if (cached) return cached;
 
-    scheduleCache.set(docId, normalized);
-    return normalized;
-  } catch (error) {
-    console.error('Error fetching schedule: ', error);
-    return {};
+  const stored = readStoredSchedule(docId);
+  if (stored) {
+    scheduleCache.set(docId, stored);
+    return stored;
   }
+
+  return null;
+};
+
+export const getMonthSchedule = async (location, month, options = {}) => {
+  const docId = buildScheduleDocId(location, month);
+  const cached = getCachedMonthSchedule(location, month);
+  if (cached && !options.forceRefresh) return cached;
+
+  if (!scheduleRequests.has(docId)) {
+    scheduleRequests.set(
+      docId,
+      fetchMonthSchedule(location, month)
+        .catch((error) => {
+          console.error('Error fetching schedule: ', error);
+          return getCachedMonthSchedule(location, month) || {};
+        })
+        .finally(() => {
+          scheduleRequests.delete(docId);
+        })
+    );
+  }
+
+  return scheduleRequests.get(docId);
 };
 
 export const preloadMonthSchedule = (location, month) => {
   const docId = buildScheduleDocId(location, month);
-  if (!scheduleCache.has(docId)) {
-    getMonthSchedule(location, month);
+  if (!scheduleCache.has(docId) && !scheduleRequests.has(docId)) {
+    scheduleRequests.set(
+      docId,
+      fetchMonthSchedule(location, month)
+        .catch((error) => {
+          console.warn('No se pudo precargar el mes:', error);
+          return null;
+        })
+        .finally(() => {
+          scheduleRequests.delete(docId);
+        })
+    );
   }
 };
 
