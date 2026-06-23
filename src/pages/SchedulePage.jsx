@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import ScheduleGrid from '../components/ScheduleGrid';
+import { preloadMonthSchedule } from '../utils/firebaseServices';
 
 const SchedulePage = ({ location }) => {
   const [selectedMonth, setSelectedMonth] = useState('01-2026');
@@ -20,6 +21,13 @@ const SchedulePage = ({ location }) => {
       label: `${name} ${year}`
     };
   });
+
+  useEffect(() => {
+    const [month, selectedYear] = selectedMonth.split('-').map(Number);
+    const nextMonth = month === 12 ? 1 : month + 1;
+    const nextYear = month === 12 ? selectedYear + 1 : selectedYear;
+    preloadMonthSchedule(location, `${String(nextMonth).padStart(2, '0')}-${nextYear}`);
+  }, [location, selectedMonth]);
 
   return (
     <div className="p-6">
